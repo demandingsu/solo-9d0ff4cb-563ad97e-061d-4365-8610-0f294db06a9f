@@ -1,0 +1,99 @@
+{# 单根横杆的编辑卡片。
+   idx: 表单字段下标；rid/weight: 当前值；form_data: 回显用 MultiMapping 或 None；
+   rod: 已有设计中的杆对象（首次渲染用）；blank: 是否为 JS 空白模板 #}
+{% macro rod_macro(idx, rid, weight, form_data, design, rod=None, blank=false) %}
+{% set p = 'rod-' ~ idx %}
+<article class="rod-card edit-card" data-idx="{{ idx }}">
+  <header class="rod-head edit-head">
+    <div class="inline-fields">
+      <label>杆编号<input type="text" name="{{ p }}-id" value="{{ rid }}" required
+        placeholder="如 T、L、R"></label>
+      <label>杆自重（克，重心在支点）<input type="number" step="1" min="0"
+        name="{{ p }}-weight"
+        value="{{ 0 if blank else weight }}"></label>
+    </div>
+    <button type="button" class="btn btn-danger remove-rod">删除此杆</button>
+  </header>
+
+  {# 纸饰 #}
+  <div class="subgroup" data-kind="orn">
+    <h4>纸饰（重量克 / 距离毫米，带正负号）</h4>
+    <div class="rows">
+      {% set n = form_data.get(p ~ '-orn_count', '0') if form_data else ((rod.ornaments | length) if rod else 0) %}
+      {% if form_data %}
+        {% for i in range(n | int) %}
+          {{ row_macro(p, 'orn', i, form_data.get(p ~ '-orn-' ~ i ~ '-pos', ''),
+                       form_data.get(p ~ '-orn-' ~ i ~ '-weight', ''), false) }}
+        {% endfor %}
+      {% elif rod %}
+        {% for o in rod.ornaments %}
+          {{ row_macro(p, 'orn', loop.index0, o.pos, o.weight, false) }}
+        {% endfor %}
+      {% endif %}
+    </div>
+    <input type="hidden" name="{{ p }}-orn_count" class="row-count" value="{{ n | int }}">
+    <button type="button" class="btn btn-small add-row">＋ 添加纸饰</button>
+  </div>
+
+  {# 配重孔 #}
+  <div class="subgroup" data-kind="hole">
+    <h4>配重孔（孔到支点距离毫米，带正负号）</h4>
+    <div class="rows">
+      {% set n = form_data.get(p ~ '-hole_count', '0') if form_data else ((rod.holes | length) if rod else 0) %}
+      {% if form_data %}
+        {% for i in range(n | int) %}
+          {{ row_macro(p, 'hole', i, form_data.get(p ~ '-hole-' ~ i ~ '-pos', ''), '', true) }}
+        {% endfor %}
+      {% elif rod %}
+        {% for h in rod.holes %}
+          {{ row_macro(p, 'hole', loop.index0, h.pos, '', true) }}
+        {% endfor %}
+      {% endif %}
+    </div>
+    <input type="hidden" name="{{ p }}-hole_count" class="row-count" value="{{ n | int }}">
+    <button type="button" class="btn btn-small add-row">＋ 添加配重孔</button>
+  </div>
+
+  {# 挂点（至多两根） #}
+  <div class="subgroup" data-kind="hanger">
+    <h4>下挂杆挂点（至多 2 根；填下挂杆编号与挂点距离）</h4>
+    <div class="rows">
+      {% set n = form_data.get(p ~ '-hanger_count', '0') if form_data else ((rod.hangers | length) if rod else 0) %}
+      {% if form_data %}
+        {% for i in range(n | int) %}
+          {{ hanger_row_macro(p, i, form_data.get(p ~ '-hanger-' ~ i ~ '-pos', ''),
+                              form_data.get(p ~ '-hanger-' ~ i ~ '-child_id', '')) }}
+        {% endfor %}
+      {% elif rod %}
+        {% for h in rod.hangers %}
+          {{ hanger_row_macro(p, loop.index0, h.pos, h.child_id) }}
+        {% endfor %}
+      {% endif %}
+    </div>
+    <input type="hidden" name="{{ p }}-hanger_count" class="row-count" value="{{ n | int }}">
+    <button type="button" class="btn btn-small add-row" data-max="2">＋ 添加挂点</button>
+  </div>
+</article>
+{% endmacro %}
+
+{% macro row_macro(p, kind, i, pos, weight, hole_only) %}
+<div class="row-line" data-i="{{ i }}">
+  <label>距离（mm）<input type="number" step="1" name="{{ p }}-{{ kind }}-{{ i }}-pos"
+    value="{{ pos }}" placeholder="如 -50"></label>
+  {% if not hole_only %}
+    <label>重量（克）<input type="number" step="1" min="1"
+      name="{{ p }}-{{ kind }}-{{ i }}-weight" value="{{ weight }}"></label>
+  {% endif %}
+  <button type="button" class="btn btn-small btn-danger remove-row">删除</button>
+</div>
+{% endmacro %}
+
+{% macro hanger_row_macro(p, i, pos, child_id) %}
+<div class="row-line" data-i="{{ i }}">
+  <label>挂点距离（mm）<input type="number" step="1"
+    name="{{ p }}-hanger-{{ i }}-pos" value="{{ pos }}" placeholder="如 40"></label>
+  <label>下挂杆编号<input type="text"
+    name="{{ p }}-hanger-{{ i }}-child_id" value="{{ child_id }}" placeholder="如 R"></label>
+  <button type="button" class="btn btn-small btn-danger remove-row">删除</button>
+</div>
+{% endmacro %}

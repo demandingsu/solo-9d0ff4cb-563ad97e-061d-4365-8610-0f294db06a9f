@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import rod_macro %}
+{% block title %}吊饰设计录入 · 纸吊饰配平{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>吊饰设计录入</h2>
+  <p class="hint">
+    重量填整克；距离填带正负号的整毫米（支点一侧为正、另一侧为负）。杆的重心在支点，杆重不产生力矩。
+    最多 32 根横杆，每根杆至多下挂两根杆，全部挂法须连成一棵树。
+  </p>
+
+  <form method="post" action="{{ url_for('design_edit') }}" id="design-form">
+    <fieldset class="weight-box">
+      <legend>两种砝码（整件吊饰共用这批，每根杆最多挂一枚）</legend>
+      <div class="inline-fields">
+        <label>砝码 A 单枚重量（克）<input type="number" step="1" min="1" name="weight_a_mass"
+          value="{{ form_data['weight_a_mass'] if form_data else design.weights[0].mass }}" required></label>
+        <label>总枚数<input type="number" step="1" min="0" name="weight_a_count"
+          value="{{ form_data['weight_a_count'] if form_data else design.weights[0].count }}" required></label>
+        <label>砝码 B 单枚重量（克）<input type="number" step="1" min="1" name="weight_b_mass"
+          value="{{ form_data['weight_b_mass'] if form_data else design.weights[1].mass }}" required></label>
+        <label>总枚数<input type="number" step="1" min="0" name="weight_b_count"
+          value="{{ form_data['weight_b_count'] if form_data else design.weights[1].count }}" required></label>
+      </div>
+    </fieldset>
+
+    <div id="rods-wrap">
+      {% if form_data %}
+        {% set order = form_data.get('rod_order', '').split(',') | select('ne', '') %}
+        {% for idx in order %}
+          {% set p = 'rod-' ~ idx %}
+          {{ rod_macro(idx, form_data.get(p ~ '-id', ''),
+              form_data.get(p ~ '-weight', ''), form_data, design) }}
+        {% endfor %}
+      {% else %}
+        {% for rod in design.rods %}
+          {{ rod_macro(loop.index0, rod.id, rod.weight, none, design, rod) }}
+        {% endfor %}
+      {% endif %}
+    </div>
+
+    <input type="hidden" name="rod_order" id="rod-order"
+           value="{{ form_data.get('rod_order', '') if form_data else (range(design.rods | length) | join(',')) }}">
+
+    <div class="form-actions">
+      <button type="button" class="btn btn-ghost" id="add-rod">＋ 添加横杆</button>
+      <button type="submit" class="btn btn-primary">保存并重算安装单</button>
+    </div>
+  </form>
+</section>
+
+<template id="rod-template">{{ rod_macro('__IDX__', '', 0, none, design, none, true) }}</template>
+<script src="{{ url_for('static', filename='editor.js') }}"></script>
+{% endblock %}

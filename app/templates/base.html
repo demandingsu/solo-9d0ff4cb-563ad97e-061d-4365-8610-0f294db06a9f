@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}纸吊饰配平工作台{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <h1>多层纸吊饰配平工作台</h1>
+  <nav>
+    <a href="{{ url_for('plan_view') }}"
+       class="{{ 'active' if request.endpoint == 'plan_view' else '' }}">安装单与实挂登记</a>
+    <a href="{{ url_for('design_edit') }}"
+       class="{{ 'active' if request.endpoint == 'design_edit' else '' }}">吊饰设计录入</a>
+  </nav>
+</header>
+<main class="container">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <section class="flashes">
+        {% for category, msg in messages %}
+          <div class="flash flash-{{ category }}">{{ msg }}</div>
+        {% endfor %}
+      </section>
+    {% endif %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot">手工课教具 · 力矩 = 重量（克）× 距离（毫米，带正负号）· 每杆两侧力矩相等即平衡</footer>
+</body>
+</html>

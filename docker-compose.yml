@@ -1,0 +1,13 @@
+services:
+  paper-mobile:
+    build: .
+    image: paper-mobile-balancer:demo
+    container_name: paper-mobile-balancer
+    ports:
+      - "8000:8000"
+    volumes:
+      - mobile_data:/app/instance
+    restart: unless-stopped
+
+volumes:
+  mobile_data:

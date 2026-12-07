@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}安装单与实挂登记 · 纸吊饰配平{% endblock %}
+
+{% macro rod_card(rid, ctx) %}
+  {% set design = ctx.design %}
+  {% set actual = ctx.actual %}
+  {% set result = ctx.result %}
+  {% set by_id = ctx.by_id %}
+  {% set rod = by_id[rid] %}
+  {% set rec = actual.get(rid) %}
+  {% set locked = rid in result.locked %}
+  <article class="rod-card {{ 'locked' if locked else '' }}">
+    <header class="rod-head">
+      <h2>杆「{{ rid }}」
+        {% if rod.hangers %}<span class="tag">下挂 {{ rod.hangers | length }} 根</span>{% endif %}
+        {% if locked %}<span class="tag tag-locked">已确认实挂</span>{% endif %}
+      </h2>
+      <p class="rod-meta">
+        杆重 {{ rod.weight }} 克（重心在支点，不产生力矩）
+        {% if result.status == 'ok' %}· 含下挂整串总重 {{ result.subtree_weight[rid] }} 克
+        · 两侧力矩 {{ result.torque[rid].left }} = {{ result.torque[rid].right }} 克·毫米{% endif %}
+      </p>
+    </header>
+
+    <div class="rod-body">
+      <div class="col col-plan">
+        <h3>安装单建议</h3>
+        {% if result.status == 'infeasible' %}
+          <p class="muted">暂无可行方案（安装单已撤下）。</p>
+        {% else %}
+          {% set opt = result.plan[rid] %}
+          {% if opt.type is none %}
+            <p class="plan-line plan-none">不加配重</p>
+          {% else %}
+            {% set w = design.weights[opt.type] %}
+            <p class="plan-line">
+              在 <strong>{{ opt.hole_pos | signed }}</strong> mm 孔位挂
+              <strong>{{ 'A' if opt.type == 0 else 'B' }}</strong> 型砝码 1 枚（{{ w.mass }} 克）
+            </p>
+          {% endif %}
+          <p class="muted">本杆砝码重 {{ result.rod_mass[rid] }} 克</p>
+        {% endif %}
+
+        <h3>杆上物件</h3>
+        <ul class="item-list">
+          {% for o in rod.ornaments %}
+            <li>纸饰 {{ o.weight }} 克 @ {{ o.pos | signed }} mm → 力矩 {{ (o.weight * o.pos) | signed }}</li>
+          {% else %}<li class="muted">无纸饰</li>{% endfor %}
+          {% for h in rod.hangers %}
+            <li>下挂杆「{{ h.child_id }}」挂点 @ {{ h.pos | signed }} mm
+              {% if result.status == 'ok' %}（整串 {{ result.subtree_weight[h.child_id] }} 克，
+              力矩 {{ (result.subtree_weight[h.child_id] * h.pos) | signed }}）{% endif %}
+            </li>
+          {% else %}<li class="muted">无下挂杆</li>{% endfor %}
+        </ul>
+      </div>
+
+      <div class="col col-actual">
+        <h3>实挂登记</h3>
+        {% if rec %}
+          <div class="actual-box">
+            {% if rec.type is none %}
+              <p>已确认：<strong>不加配重</strong></p>
+            {% else %}
+              <p>已登记实挂：
+                <strong>{{ 'A' if rec.type == 0 else 'B' }}</strong> 型砝码 @
+                <strong>{{ rec.hole_pos | signed }}</strong> mm 孔位
+                {% if result.status == 'ok' and result.plan[rid].type == rec.type and result.plan[rid].hole_pos == rec.hole_pos %}
+                  <span class="tag tag-match">与安装单一致</span>
+                {% else %}
+                  <span class="tag tag-diff">与安装单不同，已照实保留</span>
+                {% endif %}
+              </p>
+            {% endif %}
+            <form method="post" action="{{ url_for('actual_revoke', rod_id=rid) }}">
+              <button class="btn btn-ghost" type="submit">撤销确认</button>
+            </form>
+          </div>
+        {% else %}
+          <form method="post" action="{{ url_for('actual_register', rod_id=rid) }}" class="actual-form">
+            <label class="radio-line">
+              <input type="radio" name="choice" value="none" checked> 确认不加配重
+            </label>
+            <label class="radio-line">
+              <input type="radio" name="choice" value="weight"> 挂砝码：
+            </label>
+            <div class="inline-fields">
+              <label>型号
+                <select name="weight_type">
+                  <option value="0">A（{{ design.weights[0].mass }} 克/枚）</option>
+                  <option value="1">B（{{ design.weights[1].mass }} 克/枚）</option>
+                </select>
+              </label>
+              <label>孔位（mm）
+                <select name="hole_pos">
+                  {% for h in rod.holes %}<option value="{{ h.pos }}">{{ h.pos | signed }}</option>{% endfor %}
+                </select>
+              </label>
+            </div>
+            {% if not rod.holes %}<p class="muted">该杆没有配重孔，只能确认不加配重。</p>{% endif %}
+            <button class="btn btn-primary" type="submit">登记实挂并重算</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </article>
+  {% for h in rod.hangers %}{{ rod_card(h.child_id, ctx) }}{% endfor %}
+{% endmacro %}
+
+{% block content %}
+{% if result.status == 'empty' %}
+  <section class="panel">
+    <h2>还没有吊饰设计</h2>
+    <p>先到「吊饰设计录入」页填写横杆、纸饰、挂点、配重孔和砝码库存。</p>
+    <a class="btn btn-primary" href="{{ url_for('design_edit') }}">去录入设计</a>
+  </section>
+
+{% elif result.status == 'design_error' %}
+  <section class="panel panel-bad">
+    <h2>设计数据有误，无法计算安装单</h2>
+    <ul class="error-list">
+      {% for e in result.errors %}<li>{{ e }}</li>{% endfor %}
+    </ul>
+    <a class="btn btn-primary" href="{{ url_for('design_edit') }}">回去修改设计</a>
+  </section>
+
+{% else %}
+  {% set by_id = {} %}
+  {% for r in design.rods %}{% set _ = by_id.update({r.id: r}) %}{% endfor %}
+  {% set child_ids = [] %}
+  {% for r in design.rods %}{% for h in r.hangers %}{% set _ = child_ids.append(h.child_id) %}{% endfor %}{% endfor %}
+  {% set root_id = design.rods | map(attribute='id') | reject('in', child_ids) | first %}
+  {% set ctx = {'design': design, 'actual': actual, 'result': result, 'by_id': by_id} %}
+
+  <section class="panel panel-{{ 'bad' if result.status == 'infeasible' else 'good' }}">
+    {% if result.status == 'infeasible' %}
+      <h2>⚠️ 当前条件下无解，旧安装单已撤下</h2>
+      <p class="reason">{{ result.reason }}</p>
+      <p class="hint">已确认的实挂记录全部保留。可调整孔位/挂点、补充砝码库存，或到下方撤销部分确认后再算。</p>
+    {% else %}
+      <h2>✅ 配重安装单（配重总量最轻方案）</h2>
+      <p class="hint">每根杆两侧力矩已相等；上层杆已计入下挂整串重量。逐杆照单安装后，再按实挂情况登记。</p>
+    {% endif %}
+
+    <div class="inventory">
+      {% set wa = design.weights[0] %}
+      {% set wb = design.weights[1] %}
+      <div class="inv-card">
+        <h3>砝码 A（{{ wa.mass }} 克/枚）</h3>
+        <p>库存 {{ wa.count }} 枚 · 实挂已占 {{ result.actual_usage.a }} 枚
+           {% if result.status == 'ok' %}· 安装单共需 {{ result.used.a }} 枚 · 余 {{ result.remaining.a }} 枚{% endif %}
+        </p>
+      </div>
+      <div class="inv-card">
+        <h3>砝码 B（{{ wb.mass }} 克/枚）</h3>
+        <p>库存 {{ wb.count }} 枚 · 实挂已占 {{ result.actual_usage.b }} 枚
+           {% if result.status == 'ok' %}· 安装单共需 {{ result.used.b }} 枚 · 余 {{ result.remaining.b }} 枚{% endif %}
+        </p>
+      </div>
+      {% if result.status == 'ok' %}
+      <div class="inv-card inv-total">
+        <h3>配重总重</h3>
+        <p class="big">{{ result.total_mass }} 克</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if result.warnings %}
+    <section class="panel panel-warn">
+      <h2>实挂记录提示</h2>
+      <ul>{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    </section>
+  {% endif %}
+
+  <section class="rod-list">
+    {{ rod_card(root_id, ctx) }}
+  </section>
+{% endif %}
+{% endblock %}
