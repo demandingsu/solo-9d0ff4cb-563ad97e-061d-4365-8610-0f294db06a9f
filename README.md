@@ -52,9 +52,43 @@ pip install -r requirements.txt
 python wsgi.py            # 开发服务器，端口 8000
 ```
 
+## 打开安装单时的“旧单复核”与异步重算
+
+学生手里的安装单是**最近一次算出的最轻单**，持久化在 SQLite 的
+`plan_snapshot` 键中；设计与实挂每次落库都会推进单调递增的 `data_rev`。
+打开 `/plan` 时（`app/plan_state.py`），用**当前设计 + 当前有效实挂**对旧单做
+一次独立复核（不直接信任快照），逐条校验：
+
+1. 旧单与现有横杆**逐根对应**（编号集合完全一致，不多不少）；
+2. 每根杆按旧单自己的选法重算整串重量，**逐杆力矩仍为 0**；
+3. 旧单使用的砝码型号与孔位在当前设计中仍存在、可用；
+4. 旧单 A/B 总用量不超过当前库存；
+5. 旧单与**有效实挂**记录一致（已删除杆/失效孔位等无效实挂按 solver 规则忽略并提示）。
+
+- 复核通过：首屏**立即**显示旧单与状态横幅「**可挂，最轻方案待确认**」，
+  同时 `app/static/plan.js` 请求 `GET /api/plan/fragment?seq=N` 按当前数据做权威重算；
+  结果回来后只替换为“按当前设计和实挂算出的最轻单”或“无解结论”，
+  若与旧单一致会给出确认条，不同则替换为新单。
+- 复核不通过：**收起旧单**，显示「**正在计算…**」与未通过原因、骨架屏；
+  等待区内每根杆仍可登记/撤销实挂（AJAX 提交，失败有提示，传统表单提交与
+  无 JS 的 `<noscript>` 兜底仍然可用）。
+- **迟到旧结果防护（双层）**：
+  - 前端：每轮计算带单调 `seq`，响应只有 `seq` 仍是最新一轮才写入页面
+    （`createSeqGuard`，有 Node 竞态自测 `tests/js/test_plan_guard.cjs`）；
+  - 后端：计算开始时记录 `data_rev`，提交快照时在事务内比对，版本已前进则
+    以 `X-Plan-Commit: stale` 拒绝落库（`db.commit_compute`），旧结论不会覆盖新数据。
+- 无解时不更新 `plan_snapshot`（最近最轻单保留），全部实挂记录照常保留；
+  撤销冲突实挂后再次打开即可重新走复核→沿用/更新。
+
+> 演示竞态时可用 `PLAN_DEMO=1` 启动服务，片段接口支持 `?delay_ms=`
+> （上限 10s，仅演示开关开启时生效）制造慢请求；完整脚本见
+> `scripts/demo_plan_flow.py`（41 项 HTTP 检查，含“登记后旧结果迟到”）。
+
 ## 页面
 
-- `/plan` 安装单与实挂登记：库存占用、最轻安装单、逐杆力矩/整串重量、实挂登记与撤销。
+- `/plan` 安装单与实挂登记：旧单复核状态横幅、库存占用、最轻安装单、逐杆力矩/整串重量、
+  正在计算态、等待期快捷登记/撤销、实挂登记与撤销（表单按 `Accept: application/json`
+  或 `X-Requested-With` 协商 JSON，否则保持 302 跳转的传统行为）。
 - `/design` 吊饰设计录入：动态增删横杆、纸饰、配重孔、挂点（浏览器端 JS 管理编号）。
 
 首次启动会写入一份三杆两层的种子设计（左叶杆天然平衡、右叶杆需一枚 10 g 砝码、
@@ -64,9 +98,23 @@ python wsgi.py            # 开发服务器，端口 8000
 
 ```bash
 python -m unittest discover -s tests -v
+node --test tests/js/test_plan_guard.cjs   # 前端 seq 守卫竞态（无 node 时该 Python 用例自动跳过）
+python3 scripts/demo_plan_flow.py          # 需先启动服务（docker compose up 或 python wsgi.py）
 ```
+
+> 本仓库的 Flask 依赖随附在 `.pylibs/lib/python3.11/site-packages`；
+> 系统 Python 未安装 Flask 时，运行测试前加
+> `PYTHONPATH=/workspace/.pylibs/lib/python3.11/site-packages`。
 
 - `tests/test_solver.py`：力矩平衡、带符号距离、整串重量向上传递、全局库存共享、
   最轻混合选型、实挂锁定/撤销、无解保留、结构校验（32 杆上限、每杆 2 子、单根树、环）。
 - `tests/test_app.py`：Flask 路由端到端（登记不符实挂→无解保留→撤销恢复、
   确认不加配重、非法孔位拦截、设计保存与失效实挂清理、表单解析与回显）。
+- `tests/test_plan_review.py`：旧单六项复核的纯逻辑用例（逐根对应/孔位/库存/
+  重量与挂点改动后力矩失效/实挂一致性/无效实挂忽略/篡改旧单被抓）、
+  首屏“正在计算”+noscript 兜底、片段落库与二次打开「可挂，最轻方案待确认」、
+  改库存撤下→恢复沿用、JSON 登记/撤销、非法孔位 400、传统表单 302、
+  双线程确定性竞态（A 慢计算在途登记→B 先提交→A 被版本守卫判 stale）、
+  以及调用 Node 运行前端守卫脚本。
+- `tests/js/test_plan_guard.cjs`：模拟“打开计算 A(seq=1)→登记后发起 B(seq=2)
+  →B 先应用→A 迟到被丢弃”的序号守卫测试。

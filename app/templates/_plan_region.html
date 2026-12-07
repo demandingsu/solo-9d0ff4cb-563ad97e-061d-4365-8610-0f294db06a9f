@@ -1,0 +1,204 @@
+{# 安装单区域：GET /plan 首屏与 GET /api/plan/fragment 片段共用。
+   - review.state == 'reuse'       ：首屏直接渲染复核通过的旧单 + 「可挂，最轻方案待确认」；
+   - review.state == 'calculating'  ：收起旧单，显示“正在计算”；权威新结果放在 <noscript> 兜底；
+   - review is None（API 片段）     ：只渲染按当前数据算出的最轻单/无解结论，供 JS 替换。 #}
+{% from "_macros.html" import plan_rod_card %}
+
+{% macro confirm_strip(confirm, result) %}
+  {% if confirm and confirm.has_previous and result.status == 'ok' %}
+    {% if confirm.same_plan %}
+      <section class="panel panel-confirm-ok" data-confirm="same">
+        <p>✅ 后台重算完成：按当前设计与有效实挂，<strong>这仍是配重总量最轻方案</strong>，
+          与手里的安装单一致{% if confirm.previous_seq %}（旧单编号 #{{ confirm.previous_seq }}）{% endif %}。</p>
+      </section>
+    {% else %}
+      <section class="panel panel-confirm-new" data-confirm="changed">
+        <p>🔄 后台重算完成：当前设计与实挂下的最轻方案与旧单不同，页面已只按新计算结果更新
+          {% if confirm.snapshot_seq %}（计算编号 #{{ confirm.snapshot_seq }}）{% endif %}。</p>
+      </section>
+    {% endif %}
+  {% endif %}
+{% endmacro %}
+
+{% macro plan_body(result, design, actual, confirm) %}
+  {% if result.status == 'empty' %}
+    <section class="panel">
+      <h2>还没有吊饰设计</h2>
+      <p>先到「吊饰设计录入」页填写横杆、纸饰、挂点、配重孔和砝码库存。</p>
+      <a class="btn btn-primary" href="{{ url_for('design_edit') }}">去录入设计</a>
+    </section>
+
+  {% elif result.status == 'design_error' %}
+    <section class="panel panel-bad">
+      <h2>设计数据有误，无法计算安装单</h2>
+      <ul class="error-list">
+        {% for e in result.errors %}<li>{{ e }}</li>{% endfor %}
+      </ul>
+      <a class="btn btn-primary" href="{{ url_for('design_edit') }}">回去修改设计</a>
+    </section>
+
+  {% else %}
+    {% set by_id = {} %}
+    {% for r in design.rods %}{% set _ = by_id.update({r.id: r}) %}{% endfor %}
+    {% set child_ids = [] %}
+    {% for r in design.rods %}{% for h in r.hangers %}{% set _ = child_ids.append(h.child_id) %}{% endfor %}{% endfor %}
+    {% set root_id = design.rods | map(attribute='id') | reject('in', child_ids) | first %}
+    {% set ctx = {'design': design, 'actual': actual, 'result': result, 'by_id': by_id} %}
+
+    <section class="panel panel-{{ 'bad' if result.status == 'infeasible' else 'good' }}"
+             data-plan-status="{{ result.status }}">
+      {% if result.status == 'infeasible' %}
+        <h2>⚠️ 当前条件下无解，旧安装单已撤下</h2>
+        <p class="reason">{{ result.reason }}</p>
+        <p class="hint">已确认的实挂记录全部保留。可调整孔位/挂点、补充砝码库存，或到下方撤销部分确认后再算。</p>
+      {% elif result.plan_source == 'snapshot' %}
+        <h2>✅ 手里的最近一次最轻单（已通过当前数据复核）</h2>
+        <p class="hint">每根杆两侧力矩已相等；上层杆已计入下挂整串重量。请先逐杆照单安装；
+          后台正在按当前设计与实挂重算，确认后本区域会自动替换为最新最轻单或无解结论。</p>
+      {% else %}
+        <h2>✅ 配重安装单（配重总量最轻方案）</h2>
+        <p class="hint">每根杆两侧力矩已相等；上层杆已计入下挂整串重量。逐杆照单安装后，再按实挂情况登记。</p>
+      {% endif %}
+
+      <div class="inventory">
+        {% set wa = design.weights[0] %}
+        {% set wb = design.weights[1] %}
+        <div class="inv-card">
+          <h3>砝码 A（{{ wa.mass }} 克/枚）</h3>
+          <p>库存 {{ wa.count }} 枚 · 实挂已占 {{ result.actual_usage.a }} 枚
+             {% if result.status == 'ok' %}· 安装单共需 {{ result.used.a }} 枚 · 余 {{ result.remaining.a }} 枚{% endif %}
+          </p>
+        </div>
+        <div class="inv-card">
+          <h3>砝码 B（{{ wb.mass }} 克/枚）</h3>
+          <p>库存 {{ wb.count }} 枚 · 实挂已占 {{ result.actual_usage.b }} 枚
+             {% if result.status == 'ok' %}· 安装单共需 {{ result.used.b }} 枚 · 余 {{ result.remaining.b }} 枚{% endif %}
+          </p>
+        </div>
+        {% if result.status == 'ok' %}
+        <div class="inv-card inv-total">
+          <h3>配重总重</h3>
+          <p class="big">{{ result.total_mass }} 克</p>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    {{ confirm_strip(confirm, result) }}
+
+    {% if result.warnings %}
+      <section class="panel panel-warn">
+        <h2>实挂记录提示</h2>
+        <ul>{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+      </section>
+    {% endif %}
+
+    <section class="rod-list">
+      {{ plan_rod_card(root_id, ctx) }}
+    </section>
+  {% endif %}
+{% endmacro %}
+
+{% if review and review.state == 'calculating' %}
+  {# 复核未通过（或没有旧单）：收起旧单，只显示正在计算；等待期间实挂表单仍在下方？
+     —— 旧单卡片已收起，实挂登记入口在各杆卡片内；为保证“等待时仍可登记/撤销”，
+     这里额外提供当前实挂的快捷管理区（见 #actual-shortcuts），JS 片段到达后恢复完整卡片。 #}
+  <section class="panel panel-calculating" id="calculating-panel" data-review-state="calculating">
+    <h2><span class="calc-spinner" aria-hidden="true"></span> 正在计算…</h2>
+    <p class="hint">
+      手里的旧安装单与当前设计 / 实挂逐项复核未通过，<strong>旧单已收起</strong>。
+      正在按当前设计与有效实挂计算最轻方案；等待期间仍可在本页登记或撤销实挂，提交后会按新数据重新核对。
+    </p>
+    {% if review.reasons %}
+    <details class="review-reasons" open>
+      <summary>旧单复核未通过的原因（{{ review.reasons | length }} 项）</summary>
+      <ul class="error-list">
+        {% for r in review.reasons %}<li>{{ r }}</li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    <div class="calc-skeleton" aria-hidden="true">
+      <div class="skeleton-line w70"></div>
+      <div class="skeleton-line w90"></div>
+      <div class="skeleton-line w50"></div>
+    </div>
+    <p class="calc-live" id="calc-live-text">已发起计算请求，结果到达后自动更新本区域…</p>
+  </section>
+
+  {# 等待期间的实挂快捷操作：每根杆都可登记；已登记的可撤销。
+     表单 action 与杆卡片一致，plan.js 会统一拦截为 fetch 提交并触发新一轮核对。 #}
+  {% if design and design.rods %}
+  <section class="panel panel-actual-shortcuts" id="actual-shortcuts">
+    <h2>等待计算期间：仍可登记或撤销实挂</h2>
+    <p class="hint">实挂会照实保留，并作为锁定条件参与下一次计算；提交后立即按新数据重新核对，
+      迟到的旧计算结果不会覆盖新页面。</p>
+    <div class="shortcut-grid">
+      {% for rod in design.rods %}
+      {% set rid = rod.id %}
+      {% set rec = actual.get(rid) if actual else none %}
+      <div class="shortcut-rod" data-rod-id="{{ rid }}">
+        <h3>杆「{{ rid }}」</h3>
+        {% if rec %}
+          <p class="shortcut-record">
+            {% if rec.type is none %}已确认：<strong>不加配重</strong>
+            {% else %}已登记：<strong>{{ 'A' if rec.type == 0 else 'B' }} 型 @ {{ rec.hole_pos | signed }} mm</strong>{% endif %}
+          </p>
+          <form method="post" action="{{ url_for('actual_revoke', rod_id=rid) }}" class="inline-form">
+            <button class="btn btn-ghost btn-small" type="submit">撤销确认</button>
+          </form>
+        {% else %}
+          <form method="post" action="{{ url_for('actual_register', rod_id=rid) }}" class="actual-form shortcut-form">
+            <label class="radio-line">
+              <input type="radio" name="choice" value="none" checked> 确认不加配重
+            </label>
+            <label class="radio-line">
+              <input type="radio" name="choice" value="weight"> 挂砝码：
+            </label>
+            <div class="inline-fields">
+              <label>型号
+                <select name="weight_type">
+                  <option value="0">A（{{ design.weights[0].mass }} 克）</option>
+                  <option value="1">B（{{ design.weights[1].mass }} 克）</option>
+                </select>
+              </label>
+              <label>孔位
+                <select name="hole_pos">
+                  {% for h in rod.holes %}<option value="{{ h.pos }}">{{ h.pos | signed }}</option>{% endfor %}
+                </select>
+              </label>
+            </div>
+            {% if not rod.holes %}<p class="muted">该杆无配重孔，只能确认不加配重。</p>{% endif %}
+            <button class="btn btn-primary btn-small" type="submit">登记实挂并重算</button>
+          </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {# 无 JS / 测试客户端兜底：直接展示服务端按当前数据算出的结论。 #}
+  <noscript>
+    {{ plan_body(fresh_result, design, actual, none) }}
+  </noscript>
+
+{% elif review and review.state == 'reuse' %}
+  <section class="panel panel-pending" id="review-pending-banner" data-review-state="reuse">
+    <h2><span class="badge badge-pending">旧单复核通过</span> 可挂，最轻方案待确认</h2>
+    <p class="hint">
+      你手里的最近一次最轻单已用<strong>当前设计</strong>和<strong>当前有效实挂</strong>逐项复核：
+      与现有横杆逐根对应、各杆仍能配平、砝码与孔位可用、总用量不超库存、并与有效实挂一致。
+      旧单先按下文安装；系统正在后台按当前数据重算，确认后本区域只会更新为
+      <strong>按当前设计和实挂算出的最轻单</strong>或<strong>无解结论</strong>。
+    </p>
+    <p class="review-meta">
+      旧单编号 #{{ review.snapshot_seq if review.snapshot_seq is not none else '—' }}
+      · 复核时间 {{ review.checked_at }}
+      · <span class="calc-spinner small" aria-hidden="true"></span> 正在后台重算确认…
+    </p>
+  </section>
+  {{ plan_body(review.view, design, actual, none) }}
+
+{% else %}
+  {{ plan_body(result, design, actual, confirm) }}
+{% endif %}

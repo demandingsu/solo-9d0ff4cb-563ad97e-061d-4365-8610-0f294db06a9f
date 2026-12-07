@@ -3,5 +3,7 @@ __pycache__/
 instance/
 .pytest_cache/
 .pylibs/
+.runlibs/
 *.sqlite
 .venv/
+demo-output/
